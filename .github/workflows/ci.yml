@@ -51,7 +51,9 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-        # the newest Python gets the newest Django; also test the LTS there
+        # empty: the newest Django the Python supports. Without this key the
+        # include below would join the 3.14 row instead of adding a job.
+        django: [""]
         include:
           - python-version: "3.14"
             django: "5.2"
