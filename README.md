@@ -1,29 +1,52 @@
-# repo-template
+# django-fastmin
 
-A starting point for a new repository: conventional-commit PR titles, squash-only merges, release notes grouped by label, and a protected main branch.
+Minify Django's HTML responses with [fastmin](https://pypi.org/project/fastmin/), a Rust HTML minifier that keeps the page rendering the same in browsers. It runs in sync (WSGI) and async (ASGI) projects without moving requests between threads.
 
-## Use it
+```bash
+pip install django-fastmin
+```
 
-You need `gh` (signed in, with admin rights on the new repo) and `jq`.
+Add the middleware below `GZipMiddleware`, `ConditionalGetMiddleware` and the cache middleware, so pages are minified before they are compressed, tagged or cached:
 
-1. Create a repository from this template (**Use this template** on GitHub, or `gh repo create <name> --public --template hamidfzm/repo-template`).
-2. Apply the settings a template cannot copy:
+```python
+MIDDLEWARE = [
+    'django.middleware.gzip.GZipMiddleware',
+    'django.middleware.http.ConditionalGetMiddleware',
+    # ...
+    'django_fastmin.HtmlMinMiddleware',
+]
+```
 
-   ```
-   scripts/setup-repo.sh owner/name
-   ```
+## Settings
 
-   Rerun it after adding jobs to `ci.yml`, passing their names so the ruleset requires them: `scripts/setup-repo.sh owner/name "Tests" "Build"`. It is safe to rerun, and checks already required stay required.
-3. Add the project's own ecosystems to `.github/dependabot.yml` and replace this README. The template ships an MIT `LICENSE`; swap it if the project needs another.
+| Setting | Default | |
+|---|---|---|
+| `MINIFY_HTML` | `not DEBUG` | Set `True` to minify in development too, `False` to turn it off. |
+| `MINIFY_HTML_OPTIONS` | `{}` | Keyword options for `fastmin.minify_html`, such as `{'keep_comments': True}`. `minify_css` is on unless set to `False`. An unknown option stops the server at startup. |
 
-## What you get
+## Exempt a view
 
-| Piece | What it does |
-|---|---|
-| `ci.yml` | Fails a PR whose title is not a [Conventional Commit](https://www.conventionalcommits.org/) (the title becomes the squash commit) and lints workflows with actionlint. |
-| `pr-labeler.yml` | Labels each PR from its title type (`feat` is enhancement, `fix` is bug, `docs`, `ci`, `test`, `deps` and `security` scopes), plus `breaking` for a `!`. PRs from forks are labelled by hand. |
-| `release.yml` | Run it from the Actions tab with a version: tags `v<version>` on the default branch and publishes a release with notes grouped by `.github/release.yml`. |
-| `dependabot.yml` | Weekly updates for the SHA-pinned actions, majors skipped. |
-| `setup-repo.sh` | Squash-only merges titled by the PR, auto-merge and update-branch on, branches deleted after merge, wiki, projects and discussions off, the labels above, Dependabot alerts and updates, secret scanning with push protection, private vulnerability reporting, CodeQL for workflows, and a main ruleset requiring PRs, linear history and the CI checks. |
+```python
+from django.utils.decorators import method_decorator
+from django_fastmin import htmlmin_exempt
 
-On GitHub Free, rulesets, private vulnerability reporting, secret scanning and CodeQL need a public repository; the script warns and moves on when one is not available.
+@htmlmin_exempt
+def raw(request): ...
+
+@method_decorator(htmlmin_exempt, name='dispatch')
+class RawView(View): ...
+```
+
+The decorator marks the view instead of wrapping it, so async views stay async.
+
+## What is minified
+
+Responses with `Content-Type: text/html` in UTF-8. These are left alone: streaming responses (including `FileResponse`), responses that already have a `Content-Encoding`, status 204, 206 and 304, and exempt views. `Content-Length` is corrected when it is set. If fastmin raises, the page is served unminified and a warning is logged to `django_fastmin`.
+
+Under ASGI, pages of 64 KiB or more are minified in a worker thread so they do not hold up the event loop.
+
+For Flask, see [Flask-HTMLmin](https://github.com/hamidfzm/Flask-HTMLmin).
+
+## License
+
+MIT
