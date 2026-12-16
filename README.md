@@ -45,7 +45,7 @@ Responses with `Content-Type: text/html` in UTF-8. These are left alone: streami
 
 Under ASGI, pages of 64 KiB or more are minified in a worker thread so they do not hold up the event loop.
 
-For Flask, see [Flask-HTMLmin](https://github.com/hamidfzm/Flask-HTMLmin).
+For Flask see [Flask-HTMLmin](https://github.com/hamidfzm/Flask-HTMLmin), and for FastAPI and Starlette [starlette-fastmin](https://github.com/hamidfzm/starlette-fastmin).
 
 ## License
 
