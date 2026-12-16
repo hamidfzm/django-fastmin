@@ -41,11 +41,11 @@ class HtmlMinMiddleware:
     def __init__(self, get_response: Callable[[HttpRequest], Any]) -> None:
         if not getattr(settings, 'MINIFY_HTML', not settings.DEBUG):
             raise MiddlewareNotUsed
-        options = {
-            'minify_css': True,
-            **getattr(settings, 'MINIFY_HTML_OPTIONS', {}),
-        }
         try:
+            options = {
+                'minify_css': True,
+                **getattr(settings, 'MINIFY_HTML_OPTIONS', {}),
+            }
             fastmin.minify_html(b'', **options)
         except TypeError as e:
             raise ImproperlyConfigured(f'MINIFY_HTML_OPTIONS: {e}') from None
@@ -74,14 +74,12 @@ class HtmlMinMiddleware:
             self.replace(response, html)
         return response  # type: ignore[no-any-return]
 
-    def process_view(self, request: HttpRequest, view: Any,
-                     args: Any, kwargs: Any) -> None:
-        if getattr(view, 'htmlmin_exempt', False):
-            request.htmlmin_exempt = True  # type: ignore[attr-defined]
-
     @staticmethod
     def minifiable(request: HttpRequest, response: HttpResponseBase) -> bool:
         ctype = response.get('Content-Type', '').partition(';')[0]
+        # read from the resolved view, not in process_view: Django runs a
+        # sync process_view in a worker thread under ASGI
+        view = getattr(request.resolver_match, 'func', None)
         # streamed bodies are never buffered; an encoded body is not HTML
         # until decoded; a 206 body is a byte range of the original
         return (isinstance(response, HttpResponse)
@@ -89,7 +87,7 @@ class HtmlMinMiddleware:
                 and response.charset.lower() in ('utf-8', 'utf8')
                 and not response.has_header('Content-Encoding')
                 and response.status_code not in (204, 206, 304)
-                and not getattr(request, 'htmlmin_exempt', False))
+                and not getattr(view, 'htmlmin_exempt', False))
 
     def minify(self, request: HttpRequest, body: bytes) -> bytes | None:
         try:

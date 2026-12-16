@@ -29,6 +29,10 @@ async def aindex(request: HttpRequest) -> HttpResponse:
     return HttpResponse(PAGE)
 
 
+def cached(request: HttpRequest) -> HttpResponse:
+    return HttpResponse(PAGE)
+
+
 async def big(request: HttpRequest) -> HttpResponse:
     return HttpResponse(BIG)
 
@@ -87,6 +91,7 @@ urlpatterns = [
     path('', index),
     path('async', aindex),
     path('big', big),
+    path('cached', cached),
     path('exempt', exempt),
     path('async-exempt', aexempt),
     path('exempt-view', ExemptView.as_view()),

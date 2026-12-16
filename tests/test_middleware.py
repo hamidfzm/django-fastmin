@@ -5,6 +5,7 @@ import logging
 import threading
 from typing import Any
 
+from asgiref.sync import sync_to_async
 from django.core.exceptions import ImproperlyConfigured, MiddlewareNotUsed
 from django.http import HttpRequest, HttpResponse
 from django.test import AsyncClient, Client, override_settings
@@ -80,6 +81,39 @@ def test_async_view_runs_on_the_event_loop() -> None:
     assert on_loop
 
 
+def test_middleware_stays_on_the_event_loop(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    # Django runs sync middleware hooks in a worker thread under ASGI
+    adapted: list[str] = []
+
+    def spy(func: Any, *args: Any, **kwargs: Any) -> Any:
+        adapted.append(getattr(func, '__qualname__', ''))
+        return sync_to_async(func, *args, **kwargs)
+
+    monkeypatch.setattr('django.core.handlers.base.sync_to_async', spy)
+    assert asyncio.run(AsyncClient().get('/async')).content == MINIFIED
+    assert not [name for name in adapted if 'HtmlMin' in name]
+
+
+CACHED = [
+    'django.middleware.cache.UpdateCacheMiddleware',
+    'django.middleware.gzip.GZipMiddleware',
+    'django.middleware.http.ConditionalGetMiddleware',
+    'django.middleware.common.CommonMiddleware',
+    'django.middleware.cache.FetchFromCacheMiddleware',
+    'django_fastmin.HtmlMinMiddleware',
+]
+
+
+@override_settings(MIDDLEWARE=CACHED, CACHE_MIDDLEWARE_SECONDS=60)
+def test_below_the_cache() -> None:
+    for _ in range(2):  # the second response comes from the cache
+        assert get('/cached').content == MINIFIED
+        r = get('/exempt')
+        assert r.content == PAGE.encode()
+        assert get('/exempt', if_none_match=r['ETag']).status_code == 304
+
+
 def test_sync_view_under_asgi() -> None:
     assert asyncio.run(AsyncClient().get('/')).content == MINIFIED
 
@@ -115,8 +149,9 @@ def test_options() -> None:
     assert r.content == b'<p>a</p><!-- c -->'
 
 
-@pytest.mark.parametrize('options', [{'nope': True}, {'minify_css': 'yes'}])
-def test_bad_options_fail_at_startup(options: dict[str, Any]) -> None:
+@pytest.mark.parametrize('options', [
+    {'nope': True}, {'minify_css': 'yes'}, None, ['minify_js']])
+def test_bad_options_fail_at_startup(options: Any) -> None:
     with override_settings(MINIFY_HTML_OPTIONS=options):
         with pytest.raises(ImproperlyConfigured, match='MINIFY_HTML_OPTIONS'):
             HtmlMinMiddleware(view)
