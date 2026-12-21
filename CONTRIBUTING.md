@@ -18,17 +18,17 @@ python -m venv .venv
 
 ```bash
 .venv/bin/pytest -q tests                                # Tests
-.venv/bin/flake8 . --count --show-source --statistics    # Lint
+.venv/bin/flake8 . --extend-exclude .venv --count --show-source --statistics    # Lint
 .venv/bin/mypy --strict django_fastmin tests             # Type check
 ```
 
-CI runs the same three on Python 3.11 to 3.15 with the latest Django, and on Python 3.14 with Django 5.2 LTS. To try the LTS locally, run `.venv/bin/pip install "Django==5.2.*"` first.
+CI runs the same three on Python 3.11 to 3.15 with the newest Django each of them supports (Django 6 needs Python 3.12, so 3.11 gets 5.2), and on Python 3.14 with Django 5.2 LTS. To try the LTS locally, run `.venv/bin/pip install "Django==5.2.*"` first.
 
 The minifying itself is done by [fastmin](https://github.com/hamidfzm/fastmin); report wrong minified output there, with the input that shows it.
 
 ## Conventions
 
-- **Commits and PR titles**: [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `ci:`, `chore:`). PRs are squash merged, so the PR title becomes the commit on `main`; CI checks the title and labels the PR for the release notes. Mark a breaking change with `!` (e.g. `feat!:`); the labeler adds the `breaking` label for it.
+- **Commits and PR titles**: [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `ci:`, `chore:`). PRs are squash merged, so the PR title becomes the commit on `main`; CI checks the title and labels the PR for the release notes (PRs from forks are labelled by hand). Mark a breaking change with `!` (e.g. `feat!:`); the labeler adds the `breaking` label for it.
 - **No new dependencies**: the package depends only on Django and fastmin.
 - **Tests**: a change in behaviour needs a test in `tests/test_middleware.py`, for both the sync and the async request path when it touches them.
 - **Types**: the package ships `py.typed` and is checked with `mypy --strict`; keep it passing.
