@@ -47,7 +47,7 @@ The decorator marks the view instead of wrapping it, so async views stay async. 
 
 ## What is minified
 
-Responses with `Content-Type: text/html` in UTF-8. One sent without a charset gets `charset=utf-8` added to its `Content-Type`, unless its body is not UTF-8 or a `<meta>` tag names another charset, in which case it is left alone. These are left alone too: streaming responses (including `FileResponse`), responses that already have a `Content-Encoding`, status 204, 206 and 304, and exempt views. `Content-Length` is corrected when it is set. If fastmin raises, the page is served unminified and a warning is logged to `django_fastmin`.
+Responses with `Content-Type: text/html` in UTF-8. One sent without a charset gets `charset=utf-8` added to its `Content-Type`, unless its body is not UTF-8, contains an escape character (as ISO-2022-JP does), or has a `<meta>` tag that names another charset, in which case it is left alone. These are left alone too: streaming responses (including `FileResponse`), responses that already have a `Content-Encoding`, status 204, 206 and 304, and exempt views. `Content-Length` is corrected when it is set. If fastmin raises, the page is served unminified and a warning is logged to `django_fastmin`.
 
 Under ASGI, pages of 64 KiB or more are minified in a worker thread so they do not hold up the event loop.
 

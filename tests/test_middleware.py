@@ -13,7 +13,8 @@ from django.test import AsyncClient, Client, override_settings
 import fastmin
 import pytest
 
-from django_fastmin import OFFLOAD_SIZE, HtmlMinMiddleware
+import django_fastmin
+from django_fastmin import OFFLOAD_SIZE, HtmlMinMiddleware, is_utf8
 from tests import urls
 from tests.urls import BIG, PAGE
 
@@ -245,8 +246,10 @@ def test_undeclared_page_with_another_default_charset_untouched() -> None:
     '<meta charset="iso-2022-jp"><p>  \u65e5\u672c  '.encode('iso-2022-jp'),
     b'<title>' + b'x' * OFFLOAD_SIZE + b'</title><meta http-equiv='
     b'"Content-Type" content="text/html; charset=Shift_JIS"><p>  &copy;  </p>',
+    b'<META CHARSET=windows-1252><p>  &copy;  </p>',
     '<p>  \u65e5\u672c  '.encode('iso-2022-jp'),
-], ids=['not-utf8', 'meta-charset', 'late-meta-http-equiv', 'escape-coded'])
+], ids=['not-utf8', 'meta-charset', 'late-meta-http-equiv', 'upper-case-meta',
+        'escape-coded'])
 def test_undeclared_page_not_in_utf8_untouched(
         body: bytes, caplog: pytest.LogCaptureFixture) -> None:
     # labelling it UTF-8 would override the charset the page is in
@@ -255,6 +258,38 @@ def test_undeclared_page_not_in_utf8_untouched(
         assert r['Content-Type'] == 'text/html'
     assert serve(body, 'text/html')['Content-Length'] == str(len(body))
     assert not caplog.records
+
+
+def test_declared_page_is_minified_whatever_its_body_says() -> None:
+    # the header already overrides a <meta> tag
+    r = serve(b'<meta charset="gbk"><p>  \x1b  </p>',
+              'text/html; charset=utf-8')
+    assert r.content.endswith(b'<p>\x1b')
+
+
+def test_big_undeclared_page_is_handled_off_the_event_loop(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    threads: list[int] = []
+
+    def spy(func: Any) -> Any:
+        def run(*args: Any, **kwargs: Any) -> Any:
+            threads.append(threading.get_ident())
+            return func(*args, **kwargs)
+        return run
+
+    async def page(request: HttpRequest) -> HttpResponse:
+        return HttpResponse(BIG, content_type='text/html')
+
+    async def run() -> None:
+        threads.append(threading.get_ident())
+        await middleware(HttpRequest())
+
+    middleware = HtmlMinMiddleware(page)
+    monkeypatch.setattr(django_fastmin, 'is_utf8', spy(is_utf8))
+    monkeypatch.setattr(fastmin, 'minify_html', spy(fastmin.minify_html))
+    asyncio.run(run())
+    loop, check, minify = threads
+    assert loop not in (check, minify)
 
 
 def test_undeclared_page_with_utf8_meta_is_minified() -> None:
