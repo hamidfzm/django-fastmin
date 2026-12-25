@@ -3,6 +3,7 @@ import gzip
 import inspect
 import logging
 import threading
+from time import perf_counter
 from typing import Any
 
 from asgiref.sync import sync_to_async
@@ -12,7 +13,7 @@ from django.test import AsyncClient, Client, override_settings
 import fastmin
 import pytest
 
-from django_fastmin import HtmlMinMiddleware
+from django_fastmin import OFFLOAD_SIZE, HtmlMinMiddleware
 from tests import urls
 from tests.urls import BIG, PAGE
 
@@ -170,3 +171,114 @@ def test_off(overrides: dict[str, bool]) -> None:
 def test_on_in_debug_when_asked() -> None:
     with override_settings(DEBUG=True, MINIFY_HTML=True):
         assert HtmlMinMiddleware(view)(HttpRequest()).content == b'<p>a'
+
+
+def serve(body: bytes, content_type: str, **kwargs: Any) -> Any:
+    def page(request: HttpRequest) -> HttpResponse:
+        response = HttpResponse(body, content_type=content_type, **kwargs)
+        response['Content-Length'] = str(len(body))
+        return response
+
+    return HtmlMinMiddleware(page)(HttpRequest())
+
+
+def aserve(body: bytes, content_type: str) -> Any:
+    async def page(request: HttpRequest) -> HttpResponse:
+        return HttpResponse(body, content_type=content_type)
+
+    return asyncio.run(HtmlMinMiddleware(page)(HttpRequest()))
+
+
+ENTITY = '<p>  &copy; caf\xe9  </p>'
+
+
+@pytest.mark.parametrize('content_type', [
+    'text/html; charset=utf-8',
+    'text/html;charset=UTF-8',
+    'text/html; charset="utf-8"',
+    'text/html; charset=utf8',
+    'Text/HTML; charset=utf-8; profile=x',
+])
+def test_declared_utf8_keeps_its_header(content_type: str) -> None:
+    r = serve(ENTITY.encode(), content_type)
+    assert r.content == '<p>\xa9 caf\xe9'.encode()
+    assert r['Content-Type'] == content_type
+
+
+@pytest.mark.parametrize('content_type, expected', [
+    ('text/html', 'text/html; charset=utf-8'),
+    ('text/html;', 'text/html; charset=utf-8;'),
+    ('Text/HTML; profile=x', 'Text/HTML; charset=utf-8; profile=x'),
+])
+def test_undeclared_page_is_minified_as_utf8(
+        content_type: str, expected: str) -> None:
+    # fastmin writes entities as UTF-8, which browsers must be told
+    for r in (serve(ENTITY.encode(), content_type),
+              serve(ENTITY.encode(), content_type, charset='utf-8'),
+              aserve(ENTITY.encode(), content_type)):
+        assert r.content == '<p>\xa9 caf\xe9'.encode()
+        assert r['Content-Type'] == expected
+
+
+@pytest.mark.parametrize('content_type, charset', [
+    ('text/html; charset=iso-8859-1', None),
+    ('text/html; charset=iso-8859-1', 'utf-8'),
+    ('text/html; charset = iso-8859-1', None),
+    ('text/html', 'iso-8859-1'),
+])
+def test_page_in_another_charset_untouched(
+        content_type: str, charset: str | None) -> None:
+    r = serve(b'<p>  &copy;  </p>', content_type, charset=charset)
+    assert r.content == b'<p>  &copy;  </p>'
+    assert r['Content-Type'] == content_type
+
+
+@override_settings(DEFAULT_CHARSET='iso-8859-1')
+def test_undeclared_page_with_another_default_charset_untouched() -> None:
+    r = serve(b'<p>  &copy;  </p>', 'text/html')
+    assert r.content == b'<p>  &copy;  </p>'
+    assert r['Content-Type'] == 'text/html'
+
+
+@pytest.mark.parametrize('body', [
+    ENTITY.encode('latin-1'),
+    '<meta charset="iso-2022-jp"><p>  \u65e5\u672c  '.encode('iso-2022-jp'),
+    b'<title>' + b'x' * OFFLOAD_SIZE + b'</title><meta http-equiv='
+    b'"Content-Type" content="text/html; charset=Shift_JIS"><p>  &copy;  </p>',
+    '<p>  \u65e5\u672c  '.encode('iso-2022-jp'),
+], ids=['not-utf8', 'meta-charset', 'late-meta-http-equiv', 'escape-coded'])
+def test_undeclared_page_not_in_utf8_untouched(
+        body: bytes, caplog: pytest.LogCaptureFixture) -> None:
+    # labelling it UTF-8 would override the charset the page is in
+    for r in (serve(body, 'text/html'), aserve(body, 'text/html')):
+        assert r.content == body
+        assert r['Content-Type'] == 'text/html'
+    assert serve(body, 'text/html')['Content-Length'] == str(len(body))
+    assert not caplog.records
+
+
+def test_undeclared_page_with_utf8_meta_is_minified() -> None:
+    r = serve(b'<meta charset="UTF-8"><p>  a  </p>', 'text/html')
+    assert r.content.endswith(b'<p>a')
+    assert r['Content-Type'] == 'text/html; charset=utf-8'
+
+
+def test_undeclared_page_that_fails_keeps_its_header(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: Any, **kwargs: Any) -> bytes:
+        raise RuntimeError('boom')
+
+    middleware = HtmlMinMiddleware(
+        lambda request: HttpResponse(PAGE, content_type='text/html'))
+    monkeypatch.setattr(fastmin, 'minify_html', fail)
+    r = middleware(HttpRequest())
+    assert r.content == PAGE.encode()
+    assert r['Content-Type'] == 'text/html'
+
+
+def test_charset_search_is_linear() -> None:
+    # a run of spaces after charset= once took seconds for 31 KB
+    body = b'<meta charset=' + b' ' * 32000 + b'<p>'
+    start = perf_counter()
+    serve(body, 'text/html')
+    assert perf_counter() - start < 1
