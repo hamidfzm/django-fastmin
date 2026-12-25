@@ -55,6 +55,8 @@ Under ASGI, pages of 64 KiB or more are minified in a worker thread so they do n
 
 For Flask see [Flask-HTMLmin](https://github.com/hamidfzm/Flask-HTMLmin), and for FastAPI and Starlette [starlette-fastmin](https://github.com/hamidfzm/starlette-fastmin).
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) to set up, test and send a change.
+
 ## License
 
 MIT
